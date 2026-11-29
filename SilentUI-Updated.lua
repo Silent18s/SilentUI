@@ -17,7 +17,7 @@ local IsMobileDevice = UserInputService.TouchEnabled and not UserInputService.Mo
 local SilentUI = {}
 local Private = {}
 SilentUI.__index = SilentUI
-SilentUI.Version = "2.15.0"
+SilentUI.Version = "2.13.2"
 SilentUI.Flags = {}
 SilentUI.ConfigFlags = {}
 SilentUI.ConfigValidators = {}
@@ -34,14 +34,14 @@ SilentUI._Windows = {}
 
 local SILENTUI_DISCORD_INVITE = "https://discord.gg/k3SVsV7sXs"
 SilentUI.DefaultDiscordInvite = SILENTUI_DISCORD_INVITE
-SilentUI.DiscordDockIcon = "rbxassetid://18505728250"
+SilentUI.DiscordDockIcon = "rbxassetid://18505728250" -- Roblox decal listing: circular Discord mark
 SilentUI.Defaults = {
     Title = "SilentUI",
-    Subtitle = "UI Library",
+    Subtitle = "Community UI Library",
     Background = {
         Image = "",
-        ImageTransparency = 0.20,
-        LauncherTransparency = 0.20,
+        ImageTransparency = 0.22,
+        LauncherTransparency = 0.18,
         UseImageAccent = false,
     },
     Discord = {},
@@ -207,7 +207,7 @@ SilentUI.Locales = {
 		["Name"] = "Nombre",
 		["Description"] = "Descripción",
 		["Search local configs..."] = "Buscar configuraciones locales...",
-		["No local configs saved yet"] = "Todavía no hay configuraciones locales",
+		["No local configs saved yet."] = "Todavía no hay configuraciones locales.",
 		["Save Current Settings Locally"] = "Guardar ajustes actuales localmente",
 	},
 }
@@ -364,7 +364,7 @@ function SilentUI:ValidateLocale(language, referenceLanguage)
 	local report = { Language = language, Reference = referenceLanguage, Missing = {}, Invalid = {} }
 	for key in pairs(keys) do
 		if locale[key] == nil then
-
+			-- English is the identity locale, so untranslated source strings are valid.
 			if language ~= "en" then table.insert(report.Missing, key) end
 		elseif not Private.IsValidTranslation(locale[key]) then
 			table.insert(report.Invalid, key)
@@ -880,7 +880,7 @@ function Private.DownloadBackgroundAsset(url, cacheName)
 		local okRequest, response = pcall(httpRequest, {
 			Url = url,
 			Method = "GET",
-			Headers = { ["User-Agent"] = "UI/2.15.0" },
+			Headers = { ["User-Agent"] = "SilentUI/2.13.2" },
 		})
 		if okRequest and type(response) == "table" then
 			local status = tonumber(response.StatusCode or response.Status)
