@@ -17,7 +17,7 @@ local IsMobileDevice = UserInputService.TouchEnabled and not UserInputService.Mo
 local SilentUI = {}
 local Private = {}
 SilentUI.__index = SilentUI
-SilentUI.Version = "2.13.2"
+SilentUI.Version = "2.15.0"
 SilentUI.Flags = {}
 SilentUI.ConfigFlags = {}
 SilentUI.ConfigValidators = {}
@@ -34,14 +34,14 @@ SilentUI._Windows = {}
 
 local SILENTUI_DISCORD_INVITE = "https://discord.gg/k3SVsV7sXs"
 SilentUI.DefaultDiscordInvite = SILENTUI_DISCORD_INVITE
-SilentUI.DiscordDockIcon = "rbxassetid://18505728250" -- Roblox decal listing: circular Discord mark
+SilentUI.DiscordDockIcon = "rbxassetid://18505728250"
 SilentUI.Defaults = {
     Title = "SilentUI",
-    Subtitle = "Community UI Library",
+    Subtitle = "UI Library",
     Background = {
         Image = "",
-        ImageTransparency = 0.22,
-        LauncherTransparency = 0.18,
+        ImageTransparency = 0.20,
+        LauncherTransparency = 0.20,
         UseImageAccent = false,
     },
     Discord = {},
@@ -207,7 +207,7 @@ SilentUI.Locales = {
 		["Name"] = "Nombre",
 		["Description"] = "Descripción",
 		["Search local configs..."] = "Buscar configuraciones locales...",
-		["No local configs saved yet."] = "Todavía no hay configuraciones locales.",
+		["No local configs saved yet"] = "Todavía no hay configuraciones locales",
 		["Save Current Settings Locally"] = "Guardar ajustes actuales localmente",
 	},
 }
@@ -310,11 +310,17 @@ local function RefreshLocalizedEntries()
 	end
 end
 
+local PersistSilentLanguage
+local PersistSilentSettings
+
 function SilentUI:SetLanguage(language)
 	assert(type(language) == "string" and language:match("^[%a][%w_-]*$"), "language must be a locale code")
 	language = string.lower(language)
 	if not self.Locales[language] then return false, "Locale '" .. language .. "' is not registered" end
 	self.Language = language
+	if PersistSilentLanguage then
+		pcall(PersistSilentLanguage, language)
+	end
 	if self._Root then self._Root:SetAttribute("SilentLanguage", language) end
 	RefreshLocalizedEntries()
 	for _, listener in ipairs(LocaleListeners) do
@@ -358,7 +364,7 @@ function SilentUI:ValidateLocale(language, referenceLanguage)
 	local report = { Language = language, Reference = referenceLanguage, Missing = {}, Invalid = {} }
 	for key in pairs(keys) do
 		if locale[key] == nil then
-			-- English is the identity locale, so untranslated source strings are valid.
+
 			if language ~= "en" then table.insert(report.Missing, key) end
 		elseif not Private.IsValidTranslation(locale[key]) then
 			table.insert(report.Invalid, key)
@@ -684,6 +690,7 @@ end)
  
 function SilentUI:SetBlurEnabled(enabled)
 	SilentUI.Config.Blur = enabled and true or false
+	if PersistSilentSettings then pcall(PersistSilentSettings) end
 	Private.RefreshAcrylicEffect()
 	UpdateAllAcrylic()
 end
@@ -873,7 +880,7 @@ function Private.DownloadBackgroundAsset(url, cacheName)
 		local okRequest, response = pcall(httpRequest, {
 			Url = url,
 			Method = "GET",
-			Headers = { ["User-Agent"] = "SilentUI/2.13.2" },
+			Headers = { ["User-Agent"] = "UI/2.15.0" },
 		})
 		if okRequest and type(response) == "table" then
 			local status = tonumber(response.StatusCode or response.Status)
@@ -1961,6 +1968,24 @@ function SilentUI:Confirm(opts)
  
 	local root = SilentUI._Root
 	local jan = Janitor.new()
+
+	-- Keep the modal overlay independent from the main library ScreenGui/root.
+	-- DisplayOrder orders ScreenGuis; ZIndex only orders descendants within this ScreenGui.
+	local modalGui = Instance.new("ScreenGui")
+	modalGui.Name = "SilentUIConfirmOverlay"
+	modalGui.ResetOnSpawn = false
+	modalGui.IgnoreGuiInset = true
+	modalGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	local modalOrder = 10000
+	for _, child in ipairs(PlayerGui:GetChildren()) do
+		if child:IsA("ScreenGui") then
+			modalOrder = math.max(modalOrder, (tonumber(child.DisplayOrder) or 0) + 1)
+		end
+	end
+	modalGui.DisplayOrder = modalOrder
+	modalGui.AutoLocalize = false
+	modalGui.Parent = PlayerGui
+	jan:Add(modalGui)
  
 	local backdrop = Instance.new("TextButton")
 	backdrop.Name = "ConfirmBackdrop"
@@ -1971,7 +1996,7 @@ function SilentUI:Confirm(opts)
 	backdrop.BorderSizePixel = 0
 	backdrop.Size = UDim2.fromScale(1, 1)
 	backdrop.ZIndex = Z.Modal
-	backdrop.Parent = root
+	backdrop.Parent = modalGui
  
 	local dialog = Instance.new("Frame")
 	dialog.Name = "ConfirmDialog"
@@ -2205,7 +2230,6 @@ function SilentUI:Confirm(opts)
  
 		task.delay(0.18, function()
 			jan:Destroy()
-			if backdrop then backdrop:Destroy() end
 		end)
  
 		if opts.Callback then task.spawn(opts.Callback, confirmed) end
@@ -2967,6 +2991,15 @@ function SilentUI:CreateWindow(opts)
 		opts.BackgroundImageTransparency = backgroundDefaults.ImageTransparency or 0.22
 	end
 	local initialBackgroundImage = opts.BackgroundImage
+	if type(initialBackgroundImage) == "number" then
+		initialBackgroundImage = "rbxassetid://" .. tostring(math.floor(initialBackgroundImage))
+	elseif type(initialBackgroundImage) == "string" and initialBackgroundImage:match("^%d+$") then
+		initialBackgroundImage = "rbxassetid://" .. initialBackgroundImage
+	end
+	if initialBackgroundImage ~= nil and initialBackgroundImage ~= ""
+		and not Private.IsValidImageReference(initialBackgroundImage) then
+		error("BackgroundImage must be a Roblox asset ID or an HTTP(S) image URL", 2)
+	end
 	if opts.RootMode ~= nil then
 		local ok, err = self:SetRootMode(opts.RootMode)
 		if not ok then error(err, 2) end
@@ -3051,6 +3084,15 @@ function SilentUI:CreateWindow(opts)
 	jan:Add(windowBorder)
 
 	Private.GlassLayer(main, SilentUI.Theme.CornerRadius, 0.985)
+	local windowBackgroundMotion = Instance.new("UIGradient")
+	windowBackgroundMotion.Name = "SilentBackgroundMotion"
+	windowBackgroundMotion.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(218, 224, 255)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 255, 255)),
+	})
+	windowBackgroundMotion.Rotation = 0
+	windowBackgroundMotion.Parent = main
 	local windowAnimationScale = Instance.new("UIScale")
 	windowAnimationScale.Name = "SilentWindowAnimationScale"
 	windowAnimationScale.Scale = 1
@@ -3483,6 +3525,15 @@ function SilentUI:CreateWindow(opts)
 		launcherBackground.ZIndex = launcher.ZIndex
 		launcherBackground.Active = false
 		launcherBackground.Parent = launcher
+		local launcherBackgroundMotion = Instance.new("UIGradient")
+		launcherBackgroundMotion.Name = "LauncherBackgroundMotion"
+		launcherBackgroundMotion.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(220, 226, 255)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 255, 255)),
+		})
+		launcherBackgroundMotion.Rotation = 0
+		launcherBackgroundMotion.Parent = launcherBackground
 
 		local launcherShade = Instance.new("Frame")
 		launcherShade.Name = "LauncherBackgroundShade"
@@ -3500,54 +3551,20 @@ function SilentUI:CreateWindow(opts)
 		launcherAnimationScale.Parent = launcher
 		local launcherStroke = Stroke(launcher, SilentUI.Theme.Border, 1, 0.28)
 
-		local logoHolder = Instance.new("Frame")
-		logoHolder.Name = "SilentUIMark"
-		logoHolder.BackgroundTransparency = 1
-		logoHolder.Position = UDim2.fromOffset(11, math.floor((buttonHeight - 24) / 2))
-		logoHolder.Size = UDim2.fromOffset(24, 24)
-		logoHolder.ZIndex = launcher.ZIndex + 2
-		logoHolder.Parent = launcher
-
-		local launcherLogoText
-		local toggleImage = opts.FloatingButtonImage or opts.MobileToggleImage or opts.ToggleImage
-		if type(toggleImage) == "string" and toggleImage ~= "" then
-			local image = Instance.new("ImageLabel")
-			image.Name = "LogoImage"
-			image.BackgroundTransparency = 1
-			image.Image = toggleImage
-			image.ScaleType = Enum.ScaleType.Fit
-			image.Size = UDim2.fromScale(1, 1)
-			image.ZIndex = logoHolder.ZIndex + 1
-			image.Parent = logoHolder
-		else
-			local logoText = Instance.new("TextLabel")
-			logoText.Name = "LogoText"
-			logoText.BackgroundTransparency = 1
-			logoText.FontFace = SilentUI.Theme.Font
-			logoText.Text = "S"
-			logoText.TextColor3 = SilentUI.Theme.Accent
-			logoText.TextSize = 23
-			logoText.TextXAlignment = Enum.TextXAlignment.Center
-			logoText.TextYAlignment = Enum.TextYAlignment.Center
-			logoText.Size = UDim2.fromScale(1, 1)
-			logoText.ZIndex = logoHolder.ZIndex + 1
-			logoText.Parent = logoHolder
-			launcherLogoText = logoText
-		end
-		self._launcherLogoText = launcherLogoText
 
 		local launcherTitle = Instance.new("TextLabel")
 		launcherTitle.Name = "LauncherTitle"
 		launcherTitle.BackgroundTransparency = 1
 		launcherTitle.FontFace = SilentUI.Theme.Font
-		launcherTitle.Text = tostring(opts.FloatingButtonTitle or "SILENTUI")
+		launcherTitle.Text = tostring(opts.FloatingButtonTitle or opts.Title or "SilentUI")
 		launcherTitle.TextColor3 = SilentUI.Theme.Text
 		launcherTitle.TextSize = 11
-		launcherTitle.TextXAlignment = Enum.TextXAlignment.Left
+		launcherTitle.TextXAlignment = Enum.TextXAlignment.Center
 		launcherTitle.TextYAlignment = Enum.TextYAlignment.Center
-		launcherTitle.TextTruncate = Enum.TextTruncate.AtEnd
-		launcherTitle.Position = UDim2.fromOffset(45, 5)
-		launcherTitle.Size = UDim2.new(1, -55, 0, 18)
+		launcherTitle.TextWrapped = true
+		launcherTitle.TextTruncate = Enum.TextTruncate.None
+		launcherTitle.Position = UDim2.fromOffset(8, 5)
+		launcherTitle.Size = UDim2.new(1, -16, 0, 20)
 		launcherTitle.ZIndex = launcher.ZIndex + 2
 		launcherTitle.Parent = launcher
 		self._launcherTitle = launcherTitle
@@ -3556,18 +3573,20 @@ function SilentUI:CreateWindow(opts)
 		launcherHint.Name = "LauncherHint"
 		launcherHint.BackgroundTransparency = 1
 		launcherHint.FontFace = SilentUI.Theme.FontRegular
-		launcherHint.Text = tostring(opts.FloatingButtonSubtitle or "ABRIR PANEL")
+		launcherHint.Text = tostring(opts.FloatingButtonSubtitle or SilentUI:Translate("Open Panel"))
 		launcherHint.TextColor3 = SilentUI.Theme.TextDim
 		launcherHint.TextSize = 8
-		launcherHint.TextXAlignment = Enum.TextXAlignment.Left
+		launcherHint.TextXAlignment = Enum.TextXAlignment.Center
 		launcherHint.TextYAlignment = Enum.TextYAlignment.Center
-		launcherHint.Position = UDim2.fromOffset(45, 23)
-		launcherHint.Size = UDim2.new(1, -55, 0, 13)
+		launcherHint.Position = UDim2.fromOffset(8, 26)
+		launcherHint.Size = UDim2.new(1, -16, 0, 13)
 		launcherHint.ZIndex = launcher.ZIndex + 2
 		launcherHint.Parent = launcher
 
 		self._launcher = launcher
 		self._launcherBackground = launcherBackground
+		self._launcherBackgroundMotion = launcherBackgroundMotion
+		self._backgroundMotion = windowBackgroundMotion
 		self._launcherAnimationScale = launcherAnimationScale
 		self._launcherGui = launcherGui
 		self._launcherSurface = launcherSurface
@@ -3591,28 +3610,28 @@ function SilentUI:CreateWindow(opts)
 			if bounds.X < 1 or bounds.Y < 1 then return end
 			local availableWidth = math.max(1, bounds.X - 12)
 			local availableHeight = math.max(1, bounds.Y - 12)
-			local responsiveWidth = math.min(buttonWidth, availableWidth)
-			local responsiveHeight = math.min(buttonHeight, availableHeight)
-			launcher.Size = UDim2.fromOffset(responsiveWidth, responsiveHeight)
-			local showText = responsiveWidth >= 118 and responsiveHeight >= 38
-			launcherTitle.Visible = showText
-			launcherHint.Visible = showText
-			if showText then
-				if launcherLogoText then launcherLogoText.TextSize = 23 end
-				logoHolder.Position = UDim2.fromOffset(11, math.floor((responsiveHeight - 24) / 2))
-				logoHolder.Size = UDim2.fromOffset(24, 24)
-				launcherTitle.Position = UDim2.fromOffset(45, 5)
-				launcherTitle.Size = UDim2.new(1, -55, 0, 18)
-				launcherHint.Position = UDim2.fromOffset(45, 23)
-				launcherHint.Size = UDim2.new(1, -55, 0, 13)
-			else
-				local iconSize = math.max(1, math.min(24, responsiveHeight - 6, responsiveWidth - 8))
-				logoHolder.Size = UDim2.fromOffset(iconSize, iconSize)
-				logoHolder.Position = UDim2.new(0.5, -iconSize / 2, 0.5, -iconSize / 2)
-				if launcherLogoText then launcherLogoText.TextSize = math.max(8, iconSize * 0.92) end
-				launcherTitle.Size = UDim2.fromOffset(0, 0)
-				launcherHint.Size = UDim2.fromOffset(0, 0)
+			local scriptTitle = tostring(opts.FloatingButtonTitle or opts.Title or "SilentUI")
+			launcherTitle.Text = scriptTitle
+			local maxTextWidth = math.max(72, availableWidth - 24)
+			local textSize = 11
+			local measured = TextService:GetTextSize(scriptTitle, launcherTitle.Font, textSize,
+				Vector2.new(maxTextWidth, 1000))
+			while measured.X > maxTextWidth and textSize > 8 do
+				textSize -= 1
+				measured = TextService:GetTextSize(scriptTitle, launcherTitle.Font, textSize,
+					Vector2.new(maxTextWidth, 1000))
 			end
+			launcherTitle.TextSize = textSize
+			local responsiveWidth = math.min(math.max(112, measured.X + 28), availableWidth)
+			local titleHeight = math.max(18, measured.Y)
+			local responsiveHeight = math.min(math.max(44, titleHeight + 29), availableHeight)
+			launcher.Size = UDim2.fromOffset(responsiveWidth, responsiveHeight)
+			launcherTitle.Visible = true
+			launcherHint.Visible = true
+			launcherTitle.Position = UDim2.fromOffset(8, 4)
+			launcherTitle.Size = UDim2.new(1, -16, 0, math.max(18, responsiveHeight - 23))
+			launcherHint.Position = UDim2.new(0, 8, 1, -19)
+			launcherHint.Size = UDim2.new(1, -16, 0, 13)
 			if not launcherMoved then
 				launcher.Position = UDim2.new(0.5, -math.floor(responsiveWidth / 2), 0.5, -math.floor(responsiveHeight / 2))
 			end
@@ -3868,9 +3887,25 @@ function Window:SetBackgroundImage(image)
         self._launcherBackground.Image = image or ""
         self._launcherBackground.ImageTransparency = 1
         if image then
-            Tween(self._launcherBackground, { ImageTransparency = launcherTransparency }, 0.38,
+            Tween(self._launcherBackground, { ImageTransparency = launcherTransparency }, 0.48,
                 Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
         end
+    end
+
+    if image then
+        if self._backgroundMotion then
+            self._backgroundMotion.Rotation = 0
+            Tween(self._backgroundMotion, { Rotation = 180 }, 1.15,
+                Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+        end
+        if self._launcherBackgroundMotion then
+            self._launcherBackgroundMotion.Rotation = 0
+            Tween(self._launcherBackgroundMotion, { Rotation = 180 }, 1.15,
+                Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+        end
+    else
+        if self._backgroundMotion then self._backgroundMotion.Rotation = 0 end
+        if self._launcherBackgroundMotion then self._launcherBackgroundMotion.Rotation = 0 end
     end
 
     self._backgroundImageReference = image or ""
@@ -3980,6 +4015,13 @@ function Window:Close()
 	if self._backgroundImage then
 		Tween(self._backgroundImage, { ImageTransparency = 1 }, 0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
 	end
+	if self._backgroundMotion then
+		Tween(self._backgroundMotion, { Rotation = 0 }, 0.24, Enum.EasingStyle.Sine, Enum.EasingDirection.In)
+	end
+	if self._launcherBackgroundMotion and self._launcherBackground and self._launcherBackground.Image ~= "" then
+		self._launcherBackgroundMotion.Rotation = 180
+		Tween(self._launcherBackgroundMotion, { Rotation = 360 }, 0.32, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+	end
 	if self._shadow then
 		Tween(self._shadow, { ImageTransparency = 1 }, 0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
 	end
@@ -4031,7 +4073,12 @@ function Window:Open()
 		self._backgroundImage.ImageTransparency = 1
 		Tween(self._backgroundImage, {
 			ImageTransparency = self._backgroundImageTransparency or 0.22,
-		}, 0.38, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+		}, 0.48, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+	end
+	if self._backgroundMotion and self._backgroundImage and self._backgroundImage.Image ~= "" then
+		self._backgroundMotion.Rotation = 0
+		Tween(self._backgroundMotion, { Rotation = 180 }, 0.9,
+			Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
 	end
 
 	local targetSize = self._sizeBeforeMinimize or self._normalSize
@@ -5840,25 +5887,50 @@ function Window:AddSpotifyPanel(opts)
 	local favoriteRows = {}
 	local favorites = {}
 	local currentPlaylistName = "Spotify playlist"
-	local favoritesPath = ASSETS_FOLDER .. "/spotify-favorites.json"
-	if fn_readfile and fn_isfile then
-		local existsOk, exists = pcall(fn_isfile, favoritesPath)
-		if existsOk and exists then
-			local readOk, raw = pcall(fn_readfile, favoritesPath)
-			if readOk then
-				local decodeOk, decoded = pcall(function() return HttpService:JSONDecode(raw) end)
-				if decodeOk and type(decoded) == "table" then favorites = decoded end
+	local savedSpotify = internalCacheRead("spotify")
+	local savedFavorites = internalCacheRead("favorites")
+	if type(savedFavorites) == "table" then
+		local seenFavoriteUrls = {}
+		for _, favorite in ipairs(savedFavorites) do
+			if type(favorite) == "table" and type(favorite.url) == "string" then
+				local url = favorite.url:match("^%s*(.-)%s*$")
+				if url ~= "" and not seenFavoriteUrls[url] then
+					seenFavoriteUrls[url] = true
+					table.insert(favorites, {
+						name = type(favorite.name) == "string" and favorite.name or "Spotify playlist",
+						url = url,
+					})
+				end
 			end
 		end
 	end
-	local function saveFavorites()
-		if not (fn_writefile and Private.EnsureAssetsFolder()) then return end
-		pcall(fn_writefile, favoritesPath, HttpService:JSONEncode(favorites))
+	if type(savedSpotify) == "table" then
+		if opts.BridgeUrl == nil or opts.BridgeUrl == "" then opts.BridgeUrl = savedSpotify.BridgeUrl end
+		if opts.ConnectUrl == nil or opts.ConnectUrl == "" then opts.ConnectUrl = savedSpotify.ConnectUrl end
+		if opts.AutoConnect == nil then opts.AutoConnect = savedSpotify.AutoConnect == true end
+		if type(savedSpotify.LastPlaylistUrl) == "string" and playlistBox then
+			playlistBox.Text = savedSpotify.LastPlaylistUrl
+		end
 	end
+	local function saveFavorites()
+		internalCacheWrite("favorites", favorites)
+	end
+	local function saveSpotifyPreferences()
+		local previous = internalCacheRead("spotify")
+		internalCacheWrite("spotify", {
+			Schema = 1,
+			BridgeUrl = type(opts.BridgeUrl) == "string" and opts.BridgeUrl or "",
+			ConnectUrl = type(opts.ConnectUrl) == "string" and opts.ConnectUrl or "",
+			LastPlaylistUrl = type(previous) == "table" and previous.LastPlaylistUrl or nil,
+			AutoConnect = opts.AutoConnect == true,
+		})
+	end
+	saveSpotifyPreferences()
  
 	local socket
 	local socketConnections = {}
 	local isConnected = false
+	local isConnecting = false
 	local isPlaying = false
 	local shuffle = false
 	local repeatMode = "off"
@@ -6137,6 +6209,7 @@ function Window:AddSpotifyPanel(opts)
 		local oldSocket = socket
 		socket = nil
 		isConnected = false
+		isConnecting = false
 		if connectBtnIcon then connectBtnIcon.Image = ResolveIcon("link-2") end
 		if oldSocket then pcall(function() oldSocket:Close() end) end
 		if not silent then setStatus("Bridge disconnected", SilentUI.Theme.TextDim) end
@@ -6150,6 +6223,10 @@ function Window:AddSpotifyPanel(opts)
 	end
  
 	connectBridge = function()
+		if isConnecting then
+			setStatus("Connection attempt already in progress", Color3.fromRGB(255, 190, 90))
+			return
+		end
 		if isConnected then
 			local pageUrl = tostring(opts.ConnectUrl or "")
 			local pairUrl = pageUrl .. (pageUrl:find("?", 1, true) and "&" or "?") .. "code=" .. pairBox.Text
@@ -6179,15 +6256,18 @@ function Window:AddSpotifyPanel(opts)
 			setStatus("This executor has no WebSocket support", Color3.fromRGB(255, 105, 105))
 			return
 		end
+		isConnecting = true
 		setStatus("Connecting...", Color3.fromRGB(255, 190, 90))
 		if connectBtnIcon then connectBtnIcon.Image = ResolveIcon("loader-circle") end
 		task.spawn(function()
 			local ok, result = pcall(connect, url)
 			if not ok or not result then
+				isConnecting = false
 				if connectBtnIcon then connectBtnIcon.Image = ResolveIcon("link-2") end
 				setStatus("Connection failed: " .. tostring(result), Color3.fromRGB(255, 105, 105))
 				return
 			end
+			isConnecting = false
 			socket = result
 			isConnected = true
 			if connectBtnIcon then connectBtnIcon.Image = ResolveIcon("copy") end
@@ -6248,6 +6328,13 @@ function Window:AddSpotifyPanel(opts)
 			return
 		end
 		if send("load_playlist", { url = url }) then
+			internalCacheWrite("spotify", {
+				Schema = 1,
+				BridgeUrl = type(opts.BridgeUrl) == "string" and opts.BridgeUrl or "",
+				ConnectUrl = type(opts.ConnectUrl) == "string" and opts.ConnectUrl or "",
+				LastPlaylistUrl = url,
+				AutoConnect = opts.AutoConnect == true,
+			})
 			setStatus("Playlist sent to Spotify", Color3.fromRGB(30, 215, 96))
 			spotifyNotify("playlist_sent", "Open Spotify Bridge", "Open the browser site, wait for the playlist and press Play once. Then return to Roblox to control it here.", "warning", "external-link", 8)
 		end
@@ -15474,7 +15561,8 @@ SilentUI.RegisterFlag = SilentUI.RegisterCustomFlag
 SilentUI.SetFlag = SilentUI.SetUIElementValue
  
 SilentUI.ConfigFolder = "Randoms"
-SilentUI.SettingsDirectory = STORAGE_FOLDER .. "/Settings/Randoms"
+SilentUI.SettingsDirectory = "CacheUI/Randoms/Configs"
+SilentUI._CacheNamespace = "Randoms"
 
 function Private.EnsureDirectory(path)
 	if not (Private.fn_isfolder and Private.fn_makefolder) then return false end
@@ -15485,10 +15573,297 @@ function Private.EnsureDirectory(path)
 	return retryOk and nowExists == true
 end
 
+-- CacheUI: isolated storage. SilentUI-owned data uses private helpers and is never exposed by CreateCache.
+local CACHEUI_ROOT = "CacheUI"
+local CACHEUI_RESERVED = { silentui = true }
+local CACHEUI_MEMORY = {}
+local CACHEUI_INTERNAL_MEMORY = {}
+local CACHEUI_FILESYSTEM = Private.fn_isfolder ~= nil and Private.fn_makefolder ~= nil
+	and fn_isfile ~= nil and fn_writefile ~= nil and fn_readfile ~= nil and fn_delfile ~= nil
+
+SilentUI.Cache = {
+	Root = CACHEUI_ROOT,
+	Persistent = CACHEUI_FILESYSTEM,
+	Mode = CACHEUI_FILESYSTEM and "filesystem" or "memory",
+}
+
+local function cacheSafeSegment(value)
+	if type(value) ~= "string" then return nil end
+	value = value:match("^%s*(.-)%s*$") or ""
+	if value == "" or #value > 64 or value == "." or value == ".." then return nil end
+	if value:find("[/\\:]") or value:find("..", 1, true) then return nil end
+	if not value:match("^[%w_%-]+$") then return nil end
+	return value
+end
+
+local function cacheEnsure(path)
+	if not CACHEUI_FILESYSTEM then return false end
+	local existsOk, exists = pcall(Private.fn_isfolder, path)
+	if existsOk and exists then return true end
+	local made = pcall(Private.fn_makefolder, path)
+	if not made then return false end
+	local verify, nowExists = pcall(Private.fn_isfolder, path)
+	return verify and nowExists == true
+end
+
+local function cacheEnsureTree(path)
+	if not CACHEUI_FILESYSTEM then return false end
+	if cacheEnsure(CACHEUI_ROOT) ~= true then return false end
+	local current = ""
+	for segment in path:gmatch("[^/]+") do
+		current = current == "" and segment or (current .. "/" .. segment)
+		if not cacheEnsure(current) then return false end
+	end
+	return true
+end
+
+local function cacheJsonEncode(value)
+	return pcall(HttpService.JSONEncode, HttpService, value)
+end
+
+local function cacheJsonDecode(raw)
+	return pcall(HttpService.JSONDecode, HttpService, raw)
+end
+
+local function internalCachePath(key)
+	local safe = cacheSafeSegment(key)
+	if not safe then return nil end
+	return CACHEUI_ROOT .. "/SilentUI/" .. safe .. ".json", safe
+end
+
+local function internalCacheWrite(key, value)
+	local path, safe = internalCachePath(key)
+	if not path then return false, "invalid internal cache key" end
+	local okEncode, encoded = cacheJsonEncode(value)
+	if not okEncode then return false, "value is not JSON serializable" end
+	if not CACHEUI_FILESYSTEM then
+		CACHEUI_INTERNAL_MEMORY[safe] = encoded
+		return true, "memory"
+	end
+	if not cacheEnsureTree(CACHEUI_ROOT .. "/SilentUI") then
+		CACHEUI_FILESYSTEM = false
+		SilentUI.Cache.Persistent, SilentUI.Cache.Mode = false, "memory"
+		CACHEUI_INTERNAL_MEMORY[safe] = encoded
+		return true, "memory"
+	end
+	local okWrite, result = pcall(fn_writefile, path, encoded)
+	if not okWrite or result == false then
+		-- Executor filesystem can disappear or reject writes after initialization.
+		-- Preserve the current session in memory, but report that disk persistence is unavailable.
+		CACHEUI_FILESYSTEM = false
+		SilentUI.Cache.Persistent, SilentUI.Cache.Mode = false, "memory"
+		CACHEUI_INTERNAL_MEMORY[safe] = encoded
+		return true, "memory"
+	end
+	return true, "disk"
+end
+
+local function internalCacheRead(key)
+	local path, safe = internalCachePath(key)
+	if not path then return nil, "invalid internal cache key" end
+	local raw
+	if CACHEUI_FILESYSTEM then
+		local existsOk, exists = pcall(fn_isfile, path)
+		if existsOk and exists then
+			local readOk, data = pcall(fn_readfile, path)
+			if readOk and type(data) == "string" then raw = data end
+		end
+	end
+	if raw == nil then raw = CACHEUI_INTERNAL_MEMORY[safe] end
+	if raw == nil then return nil, "not found" end
+	local decodedOk, decoded = cacheJsonDecode(raw)
+	if not decodedOk or type(decoded) ~= "table" then return nil, "invalid JSON" end
+	return decoded
+end
+
+local function migrateLegacyJson(oldPath, newKey)
+	if not (CACHEUI_FILESYSTEM and fn_isfile and fn_readfile and fn_writefile) then return false end
+	local existsOk, exists = pcall(fn_isfile, oldPath)
+	if not existsOk or not exists then return false end
+	local targetPath = internalCachePath(newKey)
+	local targetOk, targetExists = pcall(fn_isfile, targetPath)
+	if targetOk and targetExists then return false end
+	local readOk, raw = pcall(fn_readfile, oldPath)
+	if not readOk or type(raw) ~= "string" then return false end
+	local decodeOk, decoded = cacheJsonDecode(raw)
+	if not decodeOk or type(decoded) ~= "table" then return false end
+	return internalCacheWrite(newKey, decoded)
+end
+
+function SilentUI:CreateCache(namespace)
+	local safeNamespace = cacheSafeSegment(namespace)
+	if not safeNamespace or CACHEUI_RESERVED[safeNamespace:lower()] then
+		return nil, "Invalid or reserved cache namespace"
+	end
+	local cache = {
+		Namespace = safeNamespace,
+		Path = CACHEUI_ROOT .. "/" .. safeNamespace,
+		Persistent = CACHEUI_FILESYSTEM,
+		_memory = CACHEUI_MEMORY[safeNamespace] or {},
+	}
+	CACHEUI_MEMORY[safeNamespace] = cache._memory
+
+	function cache:_Ensure()
+		if not self.Persistent then return true end
+		return cacheEnsureTree(self.Path)
+			and cacheEnsureTree(self.Path .. "/Configs")
+			and cacheEnsureTree(self.Path .. "/AutoLoader")
+			and cacheEnsureTree(self.Path .. "/Data")
+	end
+
+	local function pathFor(key, folder)
+		local safeKey = cacheSafeSegment(key)
+		if not safeKey then return nil end
+		folder = folder or "Data"
+		if folder ~= "Data" and folder ~= "Configs" and folder ~= "AutoLoader" then return nil end
+		return self.Path .. "/" .. folder .. "/" .. safeKey .. ".json", safeKey, folder
+	end
+
+	function cache:Write(key, value, folder)
+		local path, safeKey, safeFolder = pathFor(key, folder)
+		if not path then return false, "Invalid cache key or folder" end
+		local okEncode, encoded = cacheJsonEncode(value)
+		if not okEncode then return false, "Value cannot be encoded as JSON" end
+		if not self.Persistent then
+			self._memory[safeFolder .. "/" .. safeKey] = encoded
+			return true, "memory"
+		end
+		if not self:_Ensure() then
+			self.Persistent = false
+			CACHEUI_FILESYSTEM = false
+			SilentUI.Cache.Persistent, SilentUI.Cache.Mode = false, "memory"
+			self._memory[safeFolder .. "/" .. safeKey] = encoded
+			return true, "memory"
+		end
+		local okWrite, result = pcall(fn_writefile, path, encoded)
+		if not okWrite or result == false then
+			self.Persistent = false
+			CACHEUI_FILESYSTEM = false
+			SilentUI.Cache.Persistent, SilentUI.Cache.Mode = false, "memory"
+			self._memory[safeFolder .. "/" .. safeKey] = encoded
+			return true, "memory"
+		end
+		return true, "disk"
+	end
+
+	function cache:Read(key, folder)
+		local path, safeKey, safeFolder = pathFor(key, folder)
+		if not path then return nil, "Invalid cache key or folder" end
+		local raw
+		if not self.Persistent then
+			raw = self._memory[safeFolder .. "/" .. safeKey]
+		else
+			local existsOk, exists = pcall(fn_isfile, path)
+			if not existsOk or not exists then return nil, "Not found" end
+			local readOk, data = pcall(fn_readfile, path)
+			if not readOk or type(data) ~= "string" then return nil, "Could not read cache file" end
+			raw = data
+		end
+		if raw == nil then return nil, "Not found" end
+		local decodeOk, decoded = cacheJsonDecode(raw)
+		if not decodeOk then return nil, "Invalid JSON in cache file" end
+		return decoded
+	end
+
+	function cache:Exists(key, folder)
+		local path, safeKey, safeFolder = pathFor(key, folder)
+		if not path then return false end
+		if not self.Persistent then return self._memory[safeFolder .. "/" .. safeKey] ~= nil end
+		local ok, exists = pcall(fn_isfile, path)
+		return ok and exists == true
+	end
+
+	function cache:Delete(key, folder)
+		local path, safeKey, safeFolder = pathFor(key, folder)
+		if not path then return false, "Invalid cache key or folder" end
+		if not self.Persistent then
+			self._memory[safeFolder .. "/" .. safeKey] = nil
+			return true, "memory"
+		end
+		local existsOk, exists = pcall(fn_isfile, path)
+		if not existsOk or not exists then return false, "Not found" end
+		local ok, result = pcall(fn_delfile, path)
+		return ok and result ~= false, ok and nil or "Could not delete cache file"
+	end
+
+	function cache:List(folder)
+		folder = folder or "Data"
+		if folder ~= "Data" and folder ~= "Configs" and folder ~= "AutoLoader" then return {}, "Invalid cache folder" end
+		if not self.Persistent then
+			local result, prefix = {}, folder .. "/"
+			for key in pairs(self._memory) do
+				local name = key:sub(1, #prefix) == prefix and key:sub(#prefix + 1) or nil
+				if name then table.insert(result, name) end
+			end
+			table.sort(result)
+			return result
+		end
+		if not Private.fn_listfiles or not self:_Ensure() then return {}, "Cache listing unavailable" end
+		local ok, files = pcall(Private.fn_listfiles, self.Path .. "/" .. folder)
+		if not ok or type(files) ~= "table" then return {}, "Could not list cache files" end
+		local result = {}
+		for _, file in ipairs(files) do
+			local name = tostring(file):gsub("\\\\", "/"):match("([^/]+)%.json$")
+			if name then table.insert(result, name) end
+		end
+		table.sort(result)
+		return result
+	end
+
+	local ready = cache:_Ensure()
+	if cache.Persistent and not ready then
+		cache.Persistent = false
+		CACHEUI_FILESYSTEM = false
+		SilentUI.Cache.Persistent, SilentUI.Cache.Mode = false, "memory"
+	end
+	return cache
+end
+
+SilentUI.CreateCacheNamespace = SilentUI.CreateCache
+
 function Private.EnsureSettingsDirectory()
-	return Private.EnsureDirectory(STORAGE_FOLDER)
-		and Private.EnsureDirectory(STORAGE_FOLDER .. "/Settings")
-		and Private.EnsureDirectory(SilentUI.SettingsDirectory)
+	local namespace = cacheSafeSegment(SilentUI._CacheNamespace or SilentUI.ConfigFolder)
+	if not namespace or namespace:lower() == "silentui" then return false end
+	SilentUI.SettingsDirectory = CACHEUI_ROOT .. "/" .. namespace .. "/Configs"
+	return cacheEnsureTree(SilentUI.SettingsDirectory)
+		and cacheEnsureTree(CACHEUI_ROOT .. "/" .. namespace .. "/AutoLoader")
+		and cacheEnsureTree(CACHEUI_ROOT .. "/" .. namespace .. "/Data")
+end
+
+
+-- Private SilentUI-owned store: never returned to developer namespaces.
+local function ensureInternalCache()
+	return cacheEnsureTree(CACHEUI_ROOT .. "/SilentUI")
+end
+
+PersistSilentLanguage = function(language)
+	return internalCacheWrite("language", { Schema = 1, Language = language })
+end
+
+PersistSilentSettings = function()
+	return internalCacheWrite("settings", {
+		Schema = 1,
+		Blur = SilentUI.Config.Blur == true,
+		MaxNotifications = tonumber(SilentUI.Config.MaxNotifications) or 5,
+	})
+end
+
+-- Restore internal preferences before creating UI. Invalid/missing data leaves defaults untouched.
+do
+	local savedSettings = internalCacheRead("settings")
+	if type(savedSettings) == "table" and savedSettings.Schema == 1 then
+		if type(savedSettings.Blur) == "boolean" then SilentUI.Config.Blur = savedSettings.Blur end
+		if type(savedSettings.MaxNotifications) == "number" then
+			SilentUI.Config.MaxNotifications = math.clamp(math.floor(savedSettings.MaxNotifications), 1, 20)
+		end
+	end
+	local savedLanguage = internalCacheRead("language")
+	if type(savedLanguage) == "table" and savedLanguage.Schema == 1
+		and type(savedLanguage.Language) == "string" and SilentUI.Locales[savedLanguage.Language] then
+		SilentUI.Language = savedLanguage.Language
+	end
+	-- Non-destructive migration of prior SilentUI-owned Spotify favorites.
+	migrateLegacyJson("SilentUI/Assets/spotify-favorites.json", "favorites")
 end
 
 function Private.SafeConfigName(name)
@@ -15516,7 +15891,15 @@ function Private.SafeSettingsFolder(name)
 end
 
 function Private.ConfigPath(name)
-	return SilentUI.SettingsDirectory .. "/" .. SafeConfigName(name) .. ".cfg"
+	return SilentUI.SettingsDirectory .. "/" .. Private.SafeConfigName(name) .. ".cfg"
+end
+
+function Private.GetDeveloperCache()
+	local namespace = SilentUI._CacheNamespace or SilentUI.ConfigFolder or "Randoms"
+	if not SilentUI._DeveloperCache or SilentUI._DeveloperCache.Namespace ~= namespace then
+		SilentUI._DeveloperCache = SilentUI:CreateCache(namespace)
+	end
+	return SilentUI._DeveloperCache
 end
 
 function Private.ConfigMetadataPath(path)
@@ -15565,14 +15948,23 @@ function Private.ReadConfigFile(path, fallbackName)
 end
  
 function SilentUI:SaveConfig(name, opts)
-	if not fn_writefile then return false, "writefile unavailable" end
 	opts = opts or {}
+	if not fn_writefile or not CACHEUI_FILESYSTEM then
+		local data, configErr = self:GetConfig()
+		if not data then return false, configErr end
+		local safeName = Private.SafeConfigName(name)
+		local cache = Private.GetDeveloperCache()
+		if not cache then return false, "developer cache unavailable" end
+		local envelope = Private.BuildConfigEnvelope(safeName, data, opts)
+		return cache:Write(safeName, envelope, "Configs")
+	end
 	name = Private.SafeConfigName(name)
 	if not Private.EnsureSettingsDirectory() then return false, "cannot create configuration folder" end
 	local data, configErr = self:GetConfig()
 	if not data then return false, configErr end
 	local path = Private.ConfigPath(name)
-	local saved, encoded = pcall(function() return HttpService:JSONEncode(data) end)
+	local envelope = Private.BuildConfigEnvelope(name, data, opts)
+	local saved, encoded = pcall(function() return HttpService:JSONEncode(envelope) end)
 	if not saved then return false, tostring(encoded) end
 	local writeOk, writeErr = pcall(fn_writefile, path, encoded)
 	if not writeOk or writeErr == false then return false, tostring(writeErr or "writefile returned false") end
@@ -15591,6 +15983,13 @@ end
  
 function Private.ReadNamedConfig(name)
 	name = Private.SafeConfigName(name)
+	if not CACHEUI_FILESYSTEM then
+		local cache = Private.GetDeveloperCache()
+		if not cache then return nil, "developer cache unavailable" end
+		local envelope, err = cache:Read(name, "Configs")
+		if type(envelope) == "table" and type(envelope.Data) == "table" then return envelope, nil end
+		return nil, err or "config does not exist"
+	end
 	local primary = Private.ReadConfigFile(Private.ConfigPath(name), name)
 	if primary then return primary, Private.ConfigPath(name) end
 	return nil, "config does not exist"
@@ -15620,6 +16019,22 @@ function SilentUI:GetSavedConfig(name)
 end
  
 function SilentUI:ListConfigs()
+	if not CACHEUI_FILESYSTEM then
+		local cache = Private.GetDeveloperCache()
+		if not cache then return {}, "developer cache unavailable" end
+		local names = cache:List("Configs")
+		local out = {}
+		for _, name in ipairs(names) do
+			local envelope = cache:Read(name, "Configs")
+			if type(envelope) == "table" then
+				table.insert(out, { Name = envelope.Name or name, FileName = name,
+					Description = envelope.Description or "", Tags = envelope.Tags or {},
+					CreatedAt = envelope.CreatedAt or 0 })
+			end
+		end
+		table.sort(out, function(a, b) return (a.CreatedAt or 0) > (b.CreatedAt or 0) end)
+		return out, nil
+	end
 	if not Private.fn_listfiles then return {}, "listfiles unavailable" end
 	Private.EnsureSettingsDirectory()
 	local directories = { SilentUI.SettingsDirectory }
@@ -15654,6 +16069,11 @@ function SilentUI:ListConfigs()
 end
  
 function SilentUI:DeleteConfig(name)
+	if not CACHEUI_FILESYSTEM then
+		local cache = Private.GetDeveloperCache()
+		if not cache then return false, "developer cache unavailable" end
+		return cache:Delete(Private.SafeConfigName(name), "Configs")
+	end
 	if not (fn_isfile and fn_delfile) then return false, "delfile unavailable" end
 	local removed, errors = false, {}
 	local paths = { Private.ConfigPath(name), Private.ConfigMetadataPath(Private.ConfigPath(name)) }
@@ -15670,6 +16090,17 @@ function SilentUI:DeleteConfig(name)
 end
  
 function SilentUI:RenameConfig(oldName, newName)
+	if not CACHEUI_FILESYSTEM then
+		local envelope, readErr = Private.ReadNamedConfig(oldName)
+		if not envelope then return false, readErr end
+		local cache = Private.GetDeveloperCache()
+		if not cache then return false, "developer cache unavailable" end
+		local newSafe = Private.SafeConfigName(newName)
+		local ok, err = cache:Write(newSafe, envelope, "Configs")
+		if not ok then return false, err end
+		cache:Delete(Private.SafeConfigName(oldName), "Configs")
+		return true
+	end
 	local envelope, oldPath = Private.ReadNamedConfig(oldName)
 	if not envelope then return false, oldPath end
 	local newSafeName = Private.SafeConfigName(newName)
@@ -15713,11 +16144,16 @@ end
 
 function SilentUI:SetConfigFolder(name)
 	local previousDirectory = self.SettingsDirectory
-	self.ConfigFolder = Private.SafeSettingsFolder(name)
-	self.SettingsDirectory = STORAGE_FOLDER .. "/Settings/" .. self.ConfigFolder
+	local safeNamespace = cacheSafeSegment(Private.SafeSettingsFolder(name))
+	if not safeNamespace or safeNamespace:lower() == "silentui" then
+		return nil, "Invalid or reserved developer cache namespace"
+	end
+	self.ConfigFolder = safeNamespace
+	self._CacheNamespace = safeNamespace
+	self.SettingsDirectory = CACHEUI_ROOT .. "/" .. safeNamespace .. "/Configs"
 	self.settings_folder = self.ConfigFolder
 	self.settings_directory = self.SettingsDirectory
-	self.directory = STORAGE_FOLDER
+	self.directory = CACHEUI_ROOT .. "/" .. safeNamespace
 	if previousDirectory ~= self.SettingsDirectory then
 		self._AutoConfigLoadGeneration = (self._AutoConfigLoadGeneration or 0) + 1
 		self._AutoConfigCheckedPath = nil
@@ -15726,11 +16162,32 @@ function SilentUI:SetConfigFolder(name)
 	end
 	self.SettingsDirectoryAvailable = Private.EnsureSettingsDirectory()
 	self.settings_directory_available = self.SettingsDirectoryAvailable
+	if self.SettingsDirectoryAvailable and fn_isfile and fn_readfile and fn_writefile and Private.fn_listfiles then
+		local legacy = STORAGE_FOLDER .. "/Settings/" .. self.ConfigFolder
+		local listOk, legacyFiles = pcall(Private.fn_listfiles, legacy)
+		if listOk and type(legacyFiles) == "table" then
+			for _, oldPath in ipairs(legacyFiles) do
+				if type(oldPath) == "string" then
+					local fileName = oldPath:gsub("\\\\", "/"):match("([^/]+)$")
+					if fileName and (fileName:match("%.cfg$") or fileName:match("%.meta%.json$")) then
+						local newPath = self.SettingsDirectory .. "/" .. fileName
+						local destOk, destExists = pcall(fn_isfile, newPath)
+						local oldOk, oldExists = pcall(fn_isfile, oldPath)
+						if oldOk and oldExists and destOk and not destExists then
+							local readOk, raw = pcall(fn_readfile, oldPath)
+							if readOk and type(raw) == "string" then pcall(fn_writefile, newPath, raw) end
+						end
+					end
+				end
+			end
+		end
+	end
 	return self.ConfigFolder
 end
 
 function Private.AutoConfigPath()
-	return SilentUI.SettingsDirectory .. "/default_config.json"
+	local namespace = cacheSafeSegment(SilentUI._CacheNamespace or SilentUI.ConfigFolder) or "Randoms"
+	return CACHEUI_ROOT .. "/" .. namespace .. "/AutoLoader/default_config.json"
 end
 
 function SilentUI:_QueueAutoConfigLoaded()
@@ -15763,6 +16220,27 @@ function SilentUI:LoadAutoConfig()
 	local path = Private.AutoConfigPath()
 	if self._AutoConfigCheckedPath == path then return false end
 	self._AutoConfigCheckedPath = path
+	if CACHEUI_FILESYSTEM and fn_isfile and fn_readfile and fn_writefile then
+		local existsOk, exists = pcall(fn_isfile, path)
+		if existsOk and not exists then
+			local legacyPath = STORAGE_FOLDER .. "/Settings/" .. tostring(self.ConfigFolder or "Randoms") .. "/default_config.json"
+			local legacyOk, legacyExists = pcall(fn_isfile, legacyPath)
+			if legacyOk and legacyExists then
+				local readOk, raw = pcall(fn_readfile, legacyPath)
+				if readOk and type(raw) == "string" then pcall(fn_writefile, path, raw) end
+			end
+		end
+	end
+	if not CACHEUI_FILESYSTEM then
+		local cache = Private.GetDeveloperCache()
+		local data = cache and cache:Read("default_config", "AutoLoader")
+		if type(data) ~= "table" then return false end
+		if type(data.Data) == "table" and data.Schema ~= nil then data = data.Data end
+		self._AutoConfigPending, self._AutoConfigApplied = data, {}
+		for flag in pairs(self.Flags) do self:ApplyAutoConfigFlag(flag) end
+		self:_QueueAutoConfigLoaded()
+		return true
+	end
 	if not (fn_isfile and fn_readfile) then return false end
 	local existsOk, exists = pcall(fn_isfile, path)
 	if not existsOk or not exists then return false end
@@ -15836,6 +16314,19 @@ function SilentUI:ApplyAutoConfigFlag(flag)
 end
 
 function SilentUI:SaveAutoConfig()
+	if not CACHEUI_FILESYSTEM then
+		local data, err = self:GetConfig()
+		if not data then return false, err end
+		for sourceFlag, value in pairs(self._AutoConfigPending or {}) do
+			local targetFlag = Private.ResolveConfigFlag(sourceFlag)
+			if not targetFlag or not self.Flags[targetFlag] then data[sourceFlag] = value end
+		end
+		local cache = Private.GetDeveloperCache()
+		if not cache then return false, "developer cache unavailable" end
+		local ok, writeErr = cache:Write("default_config", { Schema = 1, Data = data }, "AutoLoader")
+		if ok then self._AutoConfigPending = data end
+		return ok, writeErr
+	end
 	if not Private.EnsureSettingsDirectory() then return false, "cannot create settings folder" end
 	local data, err = self:GetConfig()
 	if not data then return false, err end
@@ -15843,7 +16334,9 @@ function SilentUI:SaveAutoConfig()
 		local targetFlag = Private.ResolveConfigFlag(sourceFlag)
 		if not targetFlag or not self.Flags[targetFlag] then data[sourceFlag] = value end
 	end
-	local ok, encoded = pcall(function() return HttpService:JSONEncode(data) end)
+	local ok, encoded = pcall(function()
+		return HttpService:JSONEncode({ Schema = 1, Data = data, UpdatedAt = os.time() })
+	end)
 	if not ok then return false, tostring(encoded) end
 	if not fn_writefile then return false, "writefile unavailable" end
 	local writeOk, writeErr = pcall(fn_writefile, Private.AutoConfigPath(), encoded)
@@ -15941,6 +16434,10 @@ function SilentUI:ResetConfiguration(opts)
 				if not ok then table.insert(errors, entry.Flag .. " callback: " .. tostring(err)) end
 			end
 		end
+	end
+	if clearAuto and not CACHEUI_FILESYSTEM then
+		local cache = Private.GetDeveloperCache()
+		if cache then cache:Delete("default_config", "AutoLoader") end
 	end
 	if clearAuto and fn_isfile and fn_delfile then
 		local path = Private.AutoConfigPath()
@@ -16730,391 +17227,7 @@ end
 
 
 -- Detachable, event-driven state/keybind list. Never polls on Heartbeat.
-function SilentUI:CreateStateList(opts)
-	opts = opts or {}
-	local scope = FloatingInternals.Scope(opts)
-	local background = FloatingInternals.Color(opts.Color, self.Theme.Background)
-	local activeColor = FloatingInternals.Color(opts.ActiveColor, self.Theme.Accent)
-	local inactiveColor = FloatingInternals.Color(opts.InactiveColor, self.Theme.TextDim)
-	local viewport, globalScale = FloatingInternals.GetViewport()
-	local maxWidth = math.max(112, math.min(360, viewport.X - FloatingInternals.Margin * 2))
-	local width = math.clamp(tonumber(opts.Width) or 190, math.min(112, maxWidth), maxWidth)
-	local panel = Instance.new("Frame")
-	panel.Name = opts.Name or "SilentStateList"
-	panel.BackgroundColor3 = background
-	panel.BackgroundTransparency = math.clamp(tonumber(opts.Transparency) or 0.15, 0, 1)
-	panel.BorderSizePixel = 0
-	panel.AutomaticSize = Enum.AutomaticSize.Y
-	panel.Size = UDim2.fromOffset(width, 0)
-	panel.Position = typeof(opts.Position) == "UDim2" and opts.Position or UDim2.fromOffset(12, 12)
-	panel.ZIndex = 501
-	panel.Parent = self._Root
-	Corner(panel, tonumber(opts.CornerRadius) or 10)
-	local border = Stroke(panel, activeColor, 1, 0.65)
-	scope:Add(panel)
-	local padding = Instance.new("UIPadding")
-	padding.PaddingTop = UDim.new(0, 7)
-	padding.PaddingBottom = UDim.new(0, 7)
-	padding.PaddingLeft = UDim.new(0, 9)
-	padding.PaddingRight = UDim.new(0, 9)
-	padding.Parent = panel
-	local layout = Instance.new("UIListLayout")
-	layout.Padding = UDim.new(0, 3)
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Parent = panel
-	local header = Instance.new("TextButton")
-	header.Name = "DragHandle"
-	header.BackgroundTransparency = 1
-	header.Text = opts.Title or "Keybinds"
-	header.FontFace = self.Theme.Font
-	header.TextColor3 = FloatingInternals.Color(opts.TitleColor, self.Theme.Text)
-	header.TextSize = 13
-	header.TextXAlignment = Enum.TextXAlignment.Left
-	header.AutoButtonColor = false
-	header.Size = UDim2.new(1, 0, 0, 23)
-	header.LayoutOrder = 0
-	header.ZIndex = panel.ZIndex + 1
-	header.Parent = panel
-	if opts.TitleKey then self:Localize(header, opts.TitleKey) end
-	local items = {}
-	local nextOrder = 0
-	local list = {
-		Instance = panel,
-		Header = header,
-		Scope = scope,
-		_Destroyed = false,
-		_FloatingKind = "StateList",
-	}
-	local function boolState(value)
-		if type(value) == "boolean" then return value end
-		if type(value) == "table" then
-			if type(value.Active) == "boolean" then return value.Active end
-			if type(value.Enabled) == "boolean" then return value.Enabled end
-		end
-		return value ~= nil and value ~= false
-	end
-	local function refreshEntry(entry)
-		if list._Destroyed then return end
-		local info = entry.Info
-		local value = entry.ManualState
-		local api = info.Control or (info.Flag and SilentUI.Flags[info.Flag])
-		if api ~= entry.Source then
-			if entry.Connection then entry.Connection:Disconnect(); entry.Connection = nil end
-			entry.Source = api
-			if api then
-				local listener = api.OnStateChanged or api.OnChanged
-				if type(listener) == "function" then
-					entry.Connection = listener(api, function() refreshEntry(entry) end)
-				end
-			end
-		end
-		if api then
-			local getter = api.GetActive or api.Get
-			if type(getter) == "function" then
-				local ok, result = pcall(getter, api)
-				if ok then value = result end
-			end
-		elseif type(info.Get) == "function" then
-			local ok, result = pcall(info.Get)
-			if ok then value = result end
-		end
-		local active = boolState(value)
-		local tint = active and FloatingInternals.Color(info.Color, activeColor)
-			or FloatingInternals.Color(info.InactiveColor, inactiveColor)
-		entry.Dot.BackgroundColor3 = tint
-		entry.Status.Text = active and tostring(info.ActiveText or "ON") or tostring(info.InactiveText or "OFF")
-		entry.Status.TextColor3 = tint
-		entry.Active = active
-	end
-	function list:AddItem(info)
-		assert(type(info) == "table", "state list item must be a table")
-		nextOrder += 1
-		local key = info.Id or info.Flag or info.Text or tostring(nextOrder)
-		key = tostring(key)
-		if items[key] then error("duplicate state list item: " .. key, 2) end
-		local row = Instance.new("Frame")
-		row.Name = "State_" .. key
-		row.BackgroundTransparency = 1
-		row.Size = UDim2.new(1, 0, 0, 22)
-		row.LayoutOrder = nextOrder
-		row.ZIndex = panel.ZIndex + 1
-		row.Parent = panel
-		local dot = Instance.new("Frame")
-		dot.Name = "StateDot"
-		dot.BackgroundColor3 = inactiveColor
-		dot.BorderSizePixel = 0
-		dot.Size = UDim2.fromOffset(7, 7)
-		dot.Position = UDim2.fromOffset(1, 7)
-		dot.ZIndex = row.ZIndex + 1
-		dot.Parent = row
-		Corner(dot, 4)
-		local textLabel = Instance.new("TextLabel")
-		textLabel.Name = "Label"
-		textLabel.BackgroundTransparency = 1
-		textLabel.Text = tostring(info.Text or info.Label or info.Flag or key)
-		textLabel.TextColor3 = FloatingInternals.Color(info.TextColor, SilentUI.Theme.Text)
-		textLabel.FontFace = SilentUI.Theme.FontRegular
-		textLabel.TextSize = 12
-		textLabel.TextXAlignment = Enum.TextXAlignment.Left
-		textLabel.TextTruncate = Enum.TextTruncate.AtEnd
-		textLabel.Position = UDim2.fromOffset(14, 0)
-		textLabel.Size = UDim2.new(1, -58, 1, 0)
-		textLabel.ZIndex = row.ZIndex + 1
-		textLabel.Parent = row
-		if info.TextKey then SilentUI:Localize(textLabel, info.TextKey) end
-		local status = Instance.new("TextLabel")
-		status.Name = "Status"
-		status.BackgroundTransparency = 1
-		status.Text = "OFF"
-		status.TextColor3 = inactiveColor
-		status.FontFace = SilentUI.Theme.Font
-		status.TextSize = 11
-		status.TextXAlignment = Enum.TextXAlignment.Right
-		status.Position = UDim2.new(1, -44, 0, 0)
-		status.Size = UDim2.new(0, 44, 1, 0)
-		status.ZIndex = row.ZIndex + 1
-		status.Parent = row
-		local entry = {
-			Info = info, Row = row, Label = textLabel, Dot = dot,
-			Status = status, ManualState = info.Default == true, Visible = true,
-		}
-		items[key] = entry
-		refreshEntry(entry)
-		FloatingInternals.Changed.Fire("items", list)
-		task.defer(function() FloatingInternals.Reflow(false) end)
-		return key
-	end
-	function list:RemoveItem(key)
-		local entry = items[tostring(key)]
-		if not entry then return false end
-		items[tostring(key)] = nil
-		if entry.Connection then entry.Connection:Disconnect() end
-		entry.Row:Destroy()
-		FloatingInternals.Changed.Fire("items", list)
-		task.defer(function() FloatingInternals.Reflow(false) end)
-		return true
-	end
-	function list:SetItemState(key, value)
-		local entry = items[tostring(key)]
-		if not entry then return false end
-		entry.ManualState = value == true
-		refreshEntry(entry)
-		return true
-	end
-	function list:GetItems()
-		local result = {}
-		for key, entry in pairs(items) do
-			table.insert(result, {
-				Id = key,
-				Text = tostring(entry.Info.Text or entry.Info.Label or entry.Info.Flag or key),
-				Visible = entry.Visible ~= false,
-				Active = entry.Active == true,
-			})
-		end
-		table.sort(result, function(a, b) return a.Id < b.Id end)
-		return result
-	end
-	function list:SetItemVisible(key, visible)
-		local entry = items[tostring(key)]
-		if not entry then return false end
-		visible = visible == true
-		entry.Visible = visible
-		if visible then
-			if entry.Row.Parent ~= panel then entry.Row.Parent = panel end
-			entry.Row.Visible = true
-		else
-			entry.Row.Visible = false
-			entry.Row.Parent = nil
-		end
-		FloatingInternals.Changed.Fire("item-visibility", list)
-		task.defer(function() FloatingInternals.Reflow(false) end)
-		return true
-	end
-	function list:SetColor(value)
-		assert(typeof(value) == "Color3", "SetColor expects Color3")
-		background = value
-		panel.BackgroundColor3 = value
-	end
-	function list:SetActiveColor(value)
-		assert(typeof(value) == "Color3", "SetActiveColor expects Color3")
-		activeColor = value
-		border.Color = value
-		self:Refresh()
-	end
-	function list:SetInactiveColor(value)
-		assert(typeof(value) == "Color3", "SetInactiveColor expects Color3")
-		inactiveColor = value
-		self:Refresh()
-	end
-	function list:SetVisible(value)
-		if self._Destroyed then return false end
-		panel.Visible = value == true
-		FloatingInternals.Changed.Fire("visibility", self)
-		FloatingInternals.Reflow(true)
-		return true
-	end
-	function list:GetVisible()
-		return not self._Destroyed and panel.Visible
-	end
-	function list:GetDraggable()
-		return not self._FloatingLocked and self._FloatingDraggable ~= false
-	end
-	function list:SetDraggable(enabled)
-		if self._Destroyed then return false end
-		enabled = enabled == true
-		if self._FloatingTouchThrough then
-			-- Keep the user's preferred drag state for when Touch Through is disabled.
-			self._TouchThroughPreviousDraggable = enabled
-			self._FloatingLocked = true
-			self._FloatingDraggable = false
-		else
-			self._FloatingLocked = not enabled
-			self._FloatingDraggable = enabled
-		end
-		if not enabled then self._FloatingAutoStack = false end
-		if self._FloatingDragHandle then
-			self._FloatingDragHandle.Active = not self._FloatingTouchThrough
-		end
-		local drag = FloatingInternals.ActiveDrag
-		if drag and drag.Widget == self then
-			drag.Draggable = enabled and not self._FloatingTouchThrough and not self._FloatingLocked
-		end
-		FloatingInternals.Changed.Fire("drag-state", self)
-		return true
-	end
-	function list:GetTouchThrough()
-		return self._FloatingTouchThrough == true
-	end
-	function list:SetTouchThrough(enabled)
-		if self._Destroyed then return false end
-		enabled = enabled == true
-		if self._FloatingTouchThrough == enabled then return true end
-		if enabled then
-			local inputSinkNone
-			local supportsInputSink = pcall(function()
-				inputSinkNone = Enum.InputSink.None
-				local _ = panel.InputSink
-			end)
-			if not supportsInputSink or inputSinkNone == nil then
-				return false, "Touch Through is not supported by this client"
-			end
-		end
-
-		if enabled then
-			self._TouchThroughPreviousDraggable = self:GetDraggable()
-			self:SetDraggable(false)
-			self._FloatingTouchThrough = true
-			if self._FloatingDragHandle then self._FloatingDragHandle.Active = false end
-			local activeDrag = FloatingInternals.ActiveDrag
-			if activeDrag and activeDrag.Widget == self then
-				FloatingInternals.ActiveDrag = nil
-			end
-		else
-			self._FloatingTouchThrough = false
-			local restoreDraggable = self._TouchThroughPreviousDraggable
-			self._TouchThroughPreviousDraggable = nil
-			self:SetDraggable(restoreDraggable ~= false)
-		end
-
-		self._TouchThroughCache = self._TouchThroughCache or {}
-		if enabled then
-			table.clear(self._TouchThroughCache)
-			local inputSinkNone = Enum.InputSink.None
-			local guiObjects = { panel }
-			for _, descendant in ipairs(panel:GetDescendants()) do
-				if descendant:IsA("GuiObject") then
-					table.insert(guiObjects, descendant)
-				end
-			end
-			for _, guiObject in ipairs(guiObjects) do
-				local saved = {}
-				local okActive, oldActive = pcall(function() return guiObject.Active end)
-				if okActive then saved.Active = oldActive end
-				local okInteractable, oldInteractable = pcall(function() return guiObject.Interactable end)
-				if okInteractable then saved.Interactable = oldInteractable end
-				local okSink, oldSink = pcall(function() return guiObject.InputSink end)
-				if okSink then saved.InputSink = oldSink end
-				self._TouchThroughCache[guiObject] = saved
-				pcall(function() guiObject.Active = false end)
-				pcall(function() guiObject.Interactable = false end)
-				if inputSinkNone ~= nil and okSink then
-					pcall(function() guiObject.InputSink = inputSinkNone end)
-				end
-			end
-		else
-			for guiObject, saved in pairs(self._TouchThroughCache) do
-				if guiObject and guiObject.Parent then
-					if saved.Active ~= nil then pcall(function() guiObject.Active = saved.Active end) end
-					if saved.Interactable ~= nil then pcall(function() guiObject.Interactable = saved.Interactable end) end
-					if saved.InputSink ~= nil then pcall(function() guiObject.InputSink = saved.InputSink end) end
-				end
-			end
-			table.clear(self._TouchThroughCache)
-			if self._FloatingDragHandle then
-				self._FloatingDragHandle.Active = not self._FloatingTouchThrough
-			end
-		end
-		FloatingInternals.Changed.Fire("touch-through", self)
-		return true
-	end
-	function list:SetPosition(position)
-		assert(typeof(position) == "UDim2", "SetPosition expects UDim2")
-		if self._FloatingLocked then return false end
-		if self._FloatingAutoStack then
-			panel.Position = position
-			FloatingInternals.Reflow(true)
-		else
-			FloatingInternals.ResolveCollision(self, position.X.Offset, position.Y.Offset, true)
-		end
-	end
-	function list:Refresh()
-		if self._Destroyed then return end
-		for _, entry in pairs(items) do refreshEntry(entry) end
-	end
-	function list:Destroy()
-		if self._Destroyed then return end
-		self._Destroyed = true
-		for _, entry in pairs(items) do
-			if entry.Connection then entry.Connection:Disconnect() end
-			if entry.Row then entry.Row:Destroy() end
-		end
-		table.clear(items)
-		scope:Destroy()
-		task.defer(function() FloatingInternals.Reflow(true) end)
-	end
-	scope:Add(function()
-		list._Destroyed = true
-		FloatingInternals.Registry[list] = nil
-		FloatingInternals.ByFrame[panel] = nil
-		for _, entry in pairs(items) do
-			if entry.Connection then entry.Connection:Disconnect() end
-			if entry.Row then entry.Row:Destroy() end
-		end
-		table.clear(items)
-	end)
-	local collapsed = false
-	FloatingInternals.Register(list, opts, scope)
-	FloatingInternals.RegisterDrag(header, panel, function()
-		if opts.Collapsible then
-			collapsed = not collapsed
-			for _, entry in pairs(items) do entry.Row.Visible = not collapsed end
-			task.defer(function() FloatingInternals.Reflow(true) end)
-		end
-	end, opts.Draggable, scope, false, list)
-	for _, info in ipairs(opts.Items or {}) do list:AddItem(info) end
-	scope:Add(SilentUI:OnConfigLoaded(function() list:Refresh() end))
-	return list
-end
-
-function Window:CreateStateList(opts)
-	opts = opts or {}
-	local config = table.clone(opts)
-	config.Window = self
-	return SilentUI:CreateStateList(config)
-end
-
-SilentUI.CreateKeybindList = SilentUI.CreateStateList
-Window.CreateKeybindList = Window.CreateStateList
+-- Floating State List removed: no public state-list or keybind-list panel is created.
 
 -- Public declarative adapter, keeping all existing Add* methods intact.
 function Tab:AddControl(opts)
